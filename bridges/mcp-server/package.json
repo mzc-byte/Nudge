@@ -1,0 +1,13 @@
+{
+  "name": "nudge-mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal local stdio MCP server for Nudge cross-terminal messaging",
+  "bin": {
+    "nudge-mcp-server": "./index.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

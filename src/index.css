@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0b0d11;
+    color: #e6edf3;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Crisp dark terminal scrollbars */
+.nudge-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #262c36 transparent;
+}
+
+.nudge-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nudge-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nudge-scroll::-webkit-scrollbar-thumb {
+  background-color: #262c36;
+  border-radius: 3px;
+}
+
+.nudge-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #3a4352;
+}
+
+/* react-resizable-panels v4 separator visual styling */
+.nudge-separator {
+  position: relative;
+  background-color: transparent;
+  outline: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nudge-separator::before {
+  content: "";
+  display: block;
+  background-color: #1c212b;
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nudge-separator[aria-orientation="vertical"] {
+  width: 5px;
+  cursor: col-resize;
+}
+
+.nudge-separator[aria-orientation="vertical"]::before {
+  width: 1px;
+  height: 100%;
+}
+
+.nudge-separator[aria-orientation="horizontal"] {
+  height: 5px;
+  cursor: row-resize;
+}
+
+.nudge-separator[aria-orientation="horizontal"]::before {
+  height: 1px;
+  width: 100%;
+}
+
+/* Invisible enlarged hit zone for effortless pointer dragging */
+.nudge-separator::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.nudge-separator[aria-orientation="vertical"]::after {
+  left: -3px;
+  right: -3px;
+}
+
+.nudge-separator[aria-orientation="horizontal"]::after {
+  top: -3px;
+  bottom: -3px;
+}
+
+.nudge-separator:hover::before,
+.nudge-separator[data-separator="hover"]::before,
+.nudge-separator[data-separator="active"]::before,
+.nudge-separator:focus-visible::before {
+  background-color: #38bdf8;
+}
+
+.nudge-separator[aria-orientation="vertical"]:hover::before,
+.nudge-separator[aria-orientation="vertical"][data-separator="hover"]::before,
+.nudge-separator[aria-orientation="vertical"][data-separator="active"]::before {
+  width: 2px;
+}
+
+.nudge-separator[aria-orientation="horizontal"]:hover::before,
+.nudge-separator[aria-orientation="horizontal"][data-separator="hover"]::before,
+.nudge-separator[aria-orientation="horizontal"][data-separator="active"]::before {
+  height: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* xterm.js container */
+.nudge-xterm-container .xterm {
+  height: 100%;
+  width: 100%;
+}
+
+.nudge-xterm-container .xterm-viewport {
+  background-color: transparent !important;
+}
+
+.nudge-xterm-container .xterm-screen {
+  padding: 4px 0 4px 6px;
+}
