@@ -1,6 +1,6 @@
 [package]
 name = "nudge"
-version = "0.1.0"
+version = "0.1.1"
 description = "Nudge — 极简多终端分屏桌面应用 (Tauri v2 + Rust PTY + Local Hub)"
 authors = ["Nudge"]
 edition = "2021"

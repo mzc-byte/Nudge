@@ -38,8 +38,8 @@ jobs:
           releaseName: 'Nudge ${{ github.ref_name }}'
           releaseBody: |
             Windows 安装包（`.msi` / NSIS `.exe`）见下方 Assets。
-            运行环境需要本机已安装 Node.js 18+（用于内置 MCP / CLI 桥接）。
-          releaseDraft: true
+            无需安装 Node.js，直接运行安装即可。
+          releaseDraft: false
           prerelease: false
           args: --target x86_64-pc-windows-msvc
 

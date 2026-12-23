@@ -1,7 +1,7 @@
 {
   "name": "nudge",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Nudge — 极简多终端分屏与跨会话通信桌面工具（Tauri v2 + Rust PTY + Local Hub）",
   "type": "module",
   "scripts": {
