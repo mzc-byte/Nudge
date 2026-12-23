@@ -43,6 +43,16 @@ jobs:
           prerelease: false
           args: --target x86_64-pc-windows-msvc
 
+      - name: Apply RELEASE_NOTES.md to release
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f RELEASE_NOTES.md ]; then
+            gh release edit "${GITHUB_REF_NAME}" --notes-file RELEASE_NOTES.md
+          fi
+
   # 后续可按需开启 macOS / Linux 构建矩阵：
   # build-unix:
   #   strategy:
