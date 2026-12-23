@@ -29,17 +29,90 @@ pub enum TargetLookupError {
 }
 
 struct LineWatcherState {
-    buffer: String,
-    /// 0 = 普通状态；1 = 刚收到 ESC；2 = 处于 CSI/SS3 序列中（ESC [ ... / ESC O ...）
+    buffer: Vec<char>,
+    cursor: usize,
+    /// 转义序列状态机：
+    /// 0 = 普通状态；1 = 刚收到 ESC；2 = CSI（ESC [ ...）；3 = OSC/DCS 等字符串序列；
+    /// 4 = 字符串内刚收到 ESC（等待 ST 的 '\\'）；5 = SS3（ESC O ...）
     escape_state: u8,
+    seq: String,
 }
 
 impl LineWatcherState {
     fn new() -> Self {
         Self {
-            buffer: String::new(),
+            buffer: Vec::new(),
+            cursor: 0,
             escape_state: 0,
+            seq: String::new(),
         }
+    }
+
+    fn insert_char(&mut self, ch: char) {
+        let idx = self.cursor.min(self.buffer.len());
+        self.buffer.insert(idx, ch);
+        self.cursor = idx + 1;
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor > 0 && self.cursor <= self.buffer.len() {
+            self.cursor -= 1;
+            self.buffer.remove(self.cursor);
+        }
+    }
+
+    fn delete_forward(&mut self) {
+        if self.cursor < self.buffer.len() {
+            self.buffer.remove(self.cursor);
+        }
+    }
+
+    fn clear_line(&mut self) {
+        self.buffer.clear();
+        self.cursor = 0;
+    }
+
+    fn current_line(&self) -> String {
+        self.buffer.iter().collect()
+    }
+
+    fn apply_csi(&mut self, final_ch: char) {
+        match final_ch {
+            'D' => self.cursor = self.cursor.saturating_sub(1), // 左箭头
+            'C' => {
+                if self.cursor < self.buffer.len() {
+                    self.cursor += 1;
+                }
+            }
+            'H' => self.cursor = 0, // Home
+            'F' => self.cursor = self.buffer.len(), // End
+            '~' => {
+                let first = self.seq.split(';').next().unwrap_or("");
+                match first {
+                    "1" | "7" => self.cursor = 0,              // Home 变体
+                    "4" | "8" => self.cursor = self.buffer.len(), // End 变体
+                    "3" => self.delete_forward(),              // Delete
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        self.seq.clear();
+    }
+
+    fn apply_ss3(&mut self, final_ch: char) {
+        match final_ch {
+            'D' => self.cursor = self.cursor.saturating_sub(1),
+            'C' => {
+                if self.cursor < self.buffer.len() {
+                    self.cursor += 1;
+                }
+            }
+            'H' => self.cursor = 0,
+            'F' => self.cursor = self.buffer.len(),
+            _ => {}
+        }
+        self.seq.clear();
     }
 }
 
@@ -88,7 +161,9 @@ pub struct PtyManager {
 
 fn rename_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^/rename\s+(.+)$").expect("valid /rename regex"))
+    // 兼容各 Agent 的会话改名命令：Claude Code / Codex 用 `/rename <名称>`，
+    // pi 用 `/name <名称>`（见 pi docs/slash-commands.md）。
+    RE.get_or_init(|| Regex::new(r"^/(?:rename|name)\s+(.+)$").expect("valid rename regex"))
 }
 
 /// 跨平台默认 Shell 探测（禁止硬编码单一平台路径）：
@@ -178,23 +253,56 @@ fn decode_utf8_chunk(pending: &mut Vec<u8>) -> String {
     out
 }
 
-/// 旁路解析终端按键输入，仅在检测到 `^/rename\s+(.+)$` 回车时返回新会话名。
+/// 旁路解析终端按键输入，仅在检测到 `^/(rename|name)\s+(.+)$` 回车时返回新会话名。
 /// 不会修改或拦截发送给底层 PTY 的原始字节流。
 fn observe_input_for_rename(state: &mut LineWatcherState, data: &str) -> Option<String> {
     let mut detected_name: Option<String> = None;
 
     for ch in data.chars() {
-        // 跳过 ANSI/CSI 控制序列（如方向键 ESC [ A、ESC O A 等），避免污染行缓冲
+        // CSI 序列（方向键/Home/End/Delete 等）
         if state.escape_state == 2 {
-            // CSI/SS3 以 0x40..=0x7E 的终止字节结束
             if ('@'..='~').contains(&ch) {
+                state.apply_csi(ch);
                 state.escape_state = 0;
+            } else {
+                state.seq.push(ch);
             }
             continue;
         }
+        // SS3 序列（应用模式方向键 ESC O D / ESC O C 等）
+        if state.escape_state == 5 {
+            if ('@'..='~').contains(&ch) {
+                state.apply_ss3(ch);
+                state.escape_state = 0;
+            } else {
+                state.seq.push(ch);
+            }
+            continue;
+        }
+        if state.escape_state == 3 {
+            // OSC/DCS 等字符串序列：BEL (\x07) 结束，或 ESC \ (ST) 结束
+            if ch == '\u{07}' {
+                state.escape_state = 0;
+            } else if ch == '\u{1b}' {
+                state.escape_state = 4;
+            }
+            continue;
+        }
+        if state.escape_state == 4 {
+            // 字符串序列内 ESC 后跟 '\\' 即 ST 终止；否则继续当字符串内容跳过
+            state.escape_state = if ch == '\\' { 0 } else { 3 };
+            continue;
+        }
         if state.escape_state == 1 {
-            // ESC 后紧跟 '[' 或 'O' 进入 CSI/SS3，否则视为两字符转义序列
-            state.escape_state = if ch == '[' || ch == 'O' { 2 } else { 0 };
+            // ESC 后紧跟 '[' 进入 CSI；'O' 进入 SS3；']' / 'P' / '_' / '^' / 'X' 进入
+            // OSC/DCS/APC/PM/SOS 字符串序列（xterm 会回写 OSC 4 颜色查询应答等）；否则视为两字符转义
+            state.seq.clear();
+            state.escape_state = match ch {
+                '[' => 2,
+                'O' => 5,
+                ']' | 'P' | '_' | '^' | 'X' => 3,
+                _ => 0,
+            };
             continue;
         }
 
@@ -202,16 +310,29 @@ fn observe_input_for_rename(state: &mut LineWatcherState, data: &str) -> Option<
             '\u{1b}' => {
                 state.escape_state = 1;
             }
+            '\u{01}' => {
+                // Ctrl+A 行首
+                state.cursor = 0;
+            }
+            '\u{05}' => {
+                // Ctrl+E 行尾
+                state.cursor = state.buffer.len();
+            }
             '\u{08}' | '\u{7f}' => {
-                // Backspace / DEL
-                state.buffer.pop();
+                // Backspace / DEL（按光标位置删除，支持行内编辑）
+                state.backspace();
+            }
+            '\u{0b}' => {
+                // Ctrl+K 删除光标到行尾
+                state.buffer.truncate(state.cursor);
             }
             '\u{03}' | '\u{15}' => {
                 // Ctrl+C / Ctrl+U 清空当前行
-                state.buffer.clear();
+                state.clear_line();
             }
             '\r' | '\n' => {
-                let line = state.buffer.trim();
+                let line = state.current_line();
+                let line = line.trim();
                 if let Some(caps) = rename_regex().captures(line) {
                     if let Some(m) = caps.get(1) {
                         let clean = m.as_str().trim();
@@ -220,10 +341,10 @@ fn observe_input_for_rename(state: &mut LineWatcherState, data: &str) -> Option<
                         }
                     }
                 }
-                state.buffer.clear();
+                state.clear_line();
             }
             c if !c.is_control() => {
-                state.buffer.push(c);
+                state.insert_char(c);
             }
             _ => {}
         }
@@ -683,6 +804,86 @@ mod tests {
     }
 
     #[test]
+    fn slash_name_command_is_also_detected() {
+        let mut st = LineWatcherState::new();
+        // pi 使用 `/name <名称>` 改名
+        assert_eq!(observe_input_for_rename(&mut st, "/name 会话测试\r"), Some("会话测试".to_string()));
+        assert_eq!(observe_input_for_rename(&mut st, "/name pi agent\n"), Some("pi agent".to_string()));
+        // 仅输入 /name 查看当前名字时不应改名
+        assert_eq!(observe_input_for_rename(&mut st, "/name\r"), None);
+        assert_eq!(observe_input_for_rename(&mut st, "/name \r"), None);
+    }
+
+    #[test]
+    fn rename_handles_cursor_editing_with_arrow_keys() {
+        let mut st = LineWatcherState::new();
+        // 先输入 "claud 会话"，再按左箭头 3 次（CSI 与 SS3 两种形式）把光标移到空格前，
+        // 补上 'e' 得到 "claude 会话"
+        assert_eq!(
+            observe_input_for_rename(&mut st, "/rename claud 会话"),
+            None
+        );
+        assert_eq!(
+            observe_input_for_rename(&mut st, "\u{1b}[D\u{1b}[D\u{1b}OD"),
+            None
+        );
+        assert_eq!(
+            observe_input_for_rename(&mut st, "e\r"),
+            Some("claude 会话".to_string())
+        );
+    }
+
+    #[test]
+    fn rename_handles_home_end_delete_and_midline_backspace() {
+        let mut st = LineWatcherState::new();
+        // 输入 "/rename xbc"，Home 到行首后右移 9 格（"/rename x" 之后）插入 'a'
+        assert_eq!(observe_input_for_rename(&mut st, "/rename xbc"), None);
+        assert_eq!(observe_input_for_rename(&mut st, "\u{1b}[H"), None);
+        // 9 次右移：/ r e n a m e(7) 空格(8) x(9) -> 光标在 b 之前
+        assert_eq!(
+            observe_input_for_rename(&mut st, "\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C\u{1b}[C"),
+            None
+        );
+        assert_eq!(observe_input_for_rename(&mut st, "a"), None); // _abc? wait, x a bc -> "xabc"
+        // Delete 删除 'b'? 光标在刚插入的 a 之后，即 'b' 之前；Delete 删除 b -> "xac"
+        assert_eq!(observe_input_for_rename(&mut st, "\u{1b}[3~"), None);
+        // End 回到行尾再补 'd' -> "/rename xacd"
+        assert_eq!(observe_input_for_rename(&mut st, "\u{1b}[F"), None);
+        assert_eq!(
+            observe_input_for_rename(&mut st, "d\r"),
+            Some("xacd".to_string())
+        );
+    }
+
+    #[test]
+    fn osc_terminal_responses_do_not_pollute_line_buffer() {
+        let mut st = LineWatcherState::new();
+        // pi 启动时查询调色板，xterm 会通过输入通道回写 OSC 4 应答（ST 结尾）
+        assert_eq!(
+            observe_input_for_rename(&mut st, "\u{1b}]4;0;rgb:0000/0000/0000\u{1b}\\"),
+            None
+        );
+        assert_eq!(
+            observe_input_for_rename(&mut st, "\u{1b}]4;1;rgb:cdcd/3131/3131\u{1b}\\"),
+            None
+        );
+        // 紧接着的第一条 /name 必须仍能匹配（此前会被混入的应答字符破坏）
+        assert_eq!(
+            observe_input_for_rename(&mut st, "/name pi测试会话\r"),
+            Some("pi测试会话".to_string())
+        );
+        // BEL 结尾的 OSC 同样应被跳过
+        assert_eq!(
+            observe_input_for_rename(&mut st, "\u{1b}]11;rgb:1e1e/1e1e/1e1e\u{07}"),
+            None
+        );
+        assert_eq!(
+            observe_input_for_rename(&mut st, "/rename 前端\r"),
+            Some("前端".to_string())
+        );
+    }
+
+    #[test]
     fn rename_handles_backspace_and_chinese_chars() {
         let mut st = LineWatcherState::new();
         assert_eq!(
@@ -692,11 +893,11 @@ mod tests {
     }
 
     #[test]
-    fn rename_ignores_ansi_arrow_keys() {
+    fn rename_ignores_ansi_vertical_arrow_keys() {
         let mut st = LineWatcherState::new();
-        // ESC [ D（方向键左）与 ESC O A（应用模式方向键上）不应污染行缓冲
+        // ESC [ A（方向键上）与 ESC O B（应用模式方向键下）不改变行缓冲内容
         assert_eq!(
-            observe_input_for_rename(&mut st, "/rename a\u{1b}[D\u{1b}OA端\r"),
+            observe_input_for_rename(&mut st, "/rename a\u{1b}[A\u{1b}OB端\r"),
             Some("a端".to_string())
         );
     }

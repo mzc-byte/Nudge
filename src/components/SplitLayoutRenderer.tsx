@@ -5,7 +5,6 @@ import type {
   DropZone,
   LayoutNode,
   PtySession,
-  SplitDirection,
 } from '../types/terminal';
 import { TerminalPane } from './TerminalPane';
 
@@ -21,8 +20,9 @@ interface SplitLayoutRendererProps {
   activeDrag: DragPayload | null;
   onFocusPane: (paneId: string) => void;
   onSelectPaneSession: (paneId: string, sessionId: string) => void;
+  onRenameSession: (sessionId: string, newName: string) => void;
   onCreateAndBindSession: (paneId: string) => void;
-  onSplitPane: (paneId: string, direction: SplitDirection) => void;
+  onNewPowerShellPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
   onDragStart: (payload: DragPayload) => void;
   onDragEnd: () => void;
@@ -45,8 +45,9 @@ export function SplitLayoutRenderer({
   activeDrag,
   onFocusPane,
   onSelectPaneSession,
+  onRenameSession,
   onCreateAndBindSession,
-  onSplitPane,
+  onNewPowerShellPane,
   onClosePane,
   onDragStart,
   onDragEnd,
@@ -67,8 +68,9 @@ export function SplitLayoutRenderer({
         activeDrag={activeDrag}
         onFocus={() => onFocusPane(node.id)}
         onSelectSession={(sessionId) => onSelectPaneSession(node.id, sessionId)}
+        onRenameSession={onRenameSession}
         onCreateAndBindSession={() => onCreateAndBindSession(node.id)}
-        onSplit={(direction) => onSplitPane(node.id, direction)}
+        onNewPowerShellPane={() => onNewPowerShellPane(node.id)}
         onClosePane={() => onClosePane(node.id)}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
@@ -104,8 +106,9 @@ export function SplitLayoutRenderer({
           activeDrag={activeDrag}
           onFocusPane={onFocusPane}
           onSelectPaneSession={onSelectPaneSession}
+          onRenameSession={onRenameSession}
           onCreateAndBindSession={onCreateAndBindSession}
-          onSplitPane={onSplitPane}
+          onNewPowerShellPane={onNewPowerShellPane}
           onClosePane={onClosePane}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
@@ -138,8 +141,9 @@ export function SplitLayoutRenderer({
           activeDrag={activeDrag}
           onFocusPane={onFocusPane}
           onSelectPaneSession={onSelectPaneSession}
+          onRenameSession={onRenameSession}
           onCreateAndBindSession={onCreateAndBindSession}
-          onSplitPane={onSplitPane}
+          onNewPowerShellPane={onNewPowerShellPane}
           onClosePane={onClosePane}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}

@@ -21,7 +21,9 @@
         "minHeight": 540,
         "resizable": true,
         "fullscreen": false,
-        "backgroundColor": "#0B0D11"
+        "dragDropEnabled": false,
+        "theme": "Dark",
+        "backgroundColor": "#1E1E1E"
       }
     ],
     "security": {
@@ -41,6 +43,12 @@
     "resources": {
       "../bridges/cli-send/*": "bridges/cli-send/",
       "../bridges/mcp-server/*": "bridges/mcp-server/"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   }
 }

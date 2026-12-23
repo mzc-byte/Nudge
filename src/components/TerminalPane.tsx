@@ -9,7 +9,6 @@ import type {
   DragPayload,
   DropZone,
   PtySession,
-  SplitDirection,
   TerminalLine,
 } from '../types/terminal';
 import { computeDropZone } from '../utils/layoutTree';
@@ -27,8 +26,9 @@ interface TerminalPaneProps {
   activeDrag: DragPayload | null;
   onFocus: () => void;
   onSelectSession: (sessionId: string) => void;
+  onRenameSession: (sessionId: string, newName: string) => void;
   onCreateAndBindSession: () => void;
-  onSplit: (direction: SplitDirection) => void;
+  onNewPowerShellPane: () => void;
   onClosePane: () => void;
   onDragStart: (payload: DragPayload) => void;
   onDragEnd: () => void;
@@ -85,8 +85,9 @@ export function TerminalPane({
   activeDrag,
   onFocus,
   onSelectSession,
+  onRenameSession,
   onCreateAndBindSession,
-  onSplit,
+  onNewPowerShellPane,
   onClosePane,
   onDragStart,
   onDragEnd,
@@ -249,8 +250,8 @@ export function TerminalPane({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       aria-label={session ? `终端窗格 ${session.name}` : '空白终端窗格'}
-      className={`h-full w-full flex flex-col bg-[#0B0D11] overflow-hidden relative transition-opacity ${
-        isFocused ? 'ring-1 ring-inset ring-[#38BDF8]/30' : ''
+      className={`h-full w-full flex flex-col bg-[#282C34] overflow-hidden relative transition-opacity ${
+        isFocused ? 'ring-1 ring-inset ring-[#3794FF]/30' : ''
       } ${isDraggingSelf ? 'opacity-60' : ''}`}
     >
       <PaneHeader
@@ -260,8 +261,9 @@ export function TerminalPane({
         isFocused={isFocused}
         canClose={canClose}
         onSelectSession={onSelectSession}
+        onRenameSession={onRenameSession}
         onCreateAndBindSession={onCreateAndBindSession}
-        onSplit={onSplit}
+        onNewPowerShellPane={onNewPowerShellPane}
         onClosePane={onClosePane}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
@@ -271,9 +273,9 @@ export function TerminalPane({
         <div
           data-testid={`drop-preview-${paneId}`}
           data-drop-zone={hoverZone}
-          className={`pointer-events-none absolute z-30 rounded-md bg-[#38BDF8]/12 border border-[#38BDF8]/70 flex items-center justify-center transition-all duration-100 ${DROP_ZONE_OVERLAY[hoverZone]}`}
+          className={`pointer-events-none absolute z-30 rounded-md bg-[#3794FF]/12 border border-[#3794FF]/70 flex items-center justify-center transition-all duration-100 ${DROP_ZONE_OVERLAY[hoverZone]}`}
         >
-          <span className="px-2.5 py-1 rounded bg-[#0E1622]/90 border border-[#38BDF8]/40 text-xs font-medium text-[#E6EDF3] whitespace-nowrap">
+          <span className="px-2.5 py-1 rounded bg-[#2A2D2E]/90 border border-[#3794FF]/40 text-xs font-medium text-[#D4D4D4] whitespace-nowrap">
             {getDropZoneLabel(hoverZone, activeDrag?.kind ?? 'pane')}
           </span>
         </div>
@@ -281,13 +283,13 @@ export function TerminalPane({
 
       {!session ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-xs font-mono text-[#7D8590]">当前窗格未绑定终端会话</p>
+          <p className="text-xs font-mono text-[#858585]">当前窗格未绑定终端会话</p>
           <button
             type="button"
             onClick={onCreateAndBindSession}
-            className="h-8 px-3 rounded-md bg-[#161B23] hover:bg-[#1D2430] border border-[#262E3B] hover:border-[#38BDF8]/50 text-xs font-medium text-[#E6EDF3] flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-8 px-3 rounded-md bg-[#333333] hover:bg-[#3E3E3E] border border-[#3C3C3C] hover:border-[#3794FF]/50 text-xs font-medium text-[#D4D4D4] flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <Plus className="w-3.5 h-3.5 text-[#3794FF]" />
             <span>新建会话</span>
           </button>
         </div>
@@ -315,9 +317,9 @@ export function TerminalPane({
           {/* Live PowerShell Prompt Input */}
           <form onSubmit={handleSubmit} className="mt-1 flex items-center gap-1.5 min-w-0">
             <span className="shrink-0 select-none text-[13px]">
-              <span className="text-[#58A6FF] font-medium">PS</span>{' '}
-              <span className="text-[#8B949E]">{session.cwd}</span>
-              <span className="text-[#6E7681]">&gt;</span>
+              <span className="text-[#569CD6] font-medium">PS</span>{' '}
+              <span className="text-[#A0A0A0]">{session.cwd}</span>
+              <span className="text-[#6E6E6E]">&gt;</span>
             </span>
             <input
               ref={inputRef}
@@ -331,7 +333,7 @@ export function TerminalPane({
               autoCorrect="off"
               autoCapitalize="off"
               aria-label={`终端输入 ${session.name}`}
-              className="flex-1 min-w-0 bg-transparent text-[#F0F6FC] caret-[#38BDF8] outline-none text-[13px] font-mono placeholder:text-[#484F58]"
+              className="flex-1 min-w-0 bg-transparent text-[#E7E7E7] caret-[#3794FF] outline-none text-[13px] font-mono placeholder:text-[#5A5A5A]"
               placeholder=""
             />
           </form>
@@ -348,21 +350,21 @@ function TerminalLineView({ line }: { line: TerminalLine }) {
       <div className="whitespace-pre-wrap break-words">
         {promptParts ? (
           <span className="select-none mr-1.5">
-            <span className="text-[#58A6FF] font-medium">PS</span>{' '}
-            <span className="text-[#8B949E]">{promptParts[1]}</span>
-            <span className="text-[#6E7681]">&gt;</span>
+            <span className="text-[#569CD6] font-medium">PS</span>{' '}
+            <span className="text-[#A0A0A0]">{promptParts[1]}</span>
+            <span className="text-[#6E6E6E]">&gt;</span>
           </span>
         ) : (
-          line.prompt && <span className="text-[#8B949E] mr-1.5">{line.prompt}</span>
+          line.prompt && <span className="text-[#A0A0A0] mr-1.5">{line.prompt}</span>
         )}
-        <span className="text-[#F0F6FC]">{line.text}</span>
+        <span className="text-[#E7E7E7]">{line.text}</span>
       </div>
     );
   }
 
   if (line.kind === 'banner') {
     return (
-      <div className="text-[#7D8590] text-[12px] whitespace-pre-wrap break-words">
+      <div className="text-[#858585] text-[12px] whitespace-pre-wrap break-words">
         {line.text}
       </div>
     );
@@ -374,11 +376,11 @@ function TerminalLineView({ line }: { line: TerminalLine }) {
     return (
       <div
         data-line-kind="nudge-in"
-        className="my-0.5 px-2.5 py-1 rounded bg-[#102030] border border-[#1E3A54] text-[#F0F6FC] whitespace-pre-wrap break-words"
+        className="my-0.5 px-2.5 py-1 rounded bg-[#1E2C3A] border border-[#264F78] text-[#E7E7E7] whitespace-pre-wrap break-words"
       >
         {hasPrefix ? (
           <>
-            <span className="text-[#38BDF8] font-medium">
+            <span className="text-[#3794FF] font-medium">
               {line.text.slice(0, prefixEnd + 2)}
             </span>{' '}
             <span>{line.text.slice(prefixEnd + 3)}</span>
@@ -392,7 +394,7 @@ function TerminalLineView({ line }: { line: TerminalLine }) {
 
   if (line.kind === 'nudge-out') {
     return (
-      <div className="text-[#4ADE80] text-[12px] whitespace-pre-wrap break-words">
+      <div className="text-[#23D18B] text-[12px] whitespace-pre-wrap break-words">
         {line.text}
       </div>
     );
@@ -400,7 +402,7 @@ function TerminalLineView({ line }: { line: TerminalLine }) {
 
   if (line.kind === 'system') {
     return (
-      <div className="text-[#38BDF8] text-[12px] whitespace-pre-wrap break-words">
+      <div className="text-[#3794FF] text-[12px] whitespace-pre-wrap break-words">
         {line.text}
       </div>
     );
@@ -408,12 +410,12 @@ function TerminalLineView({ line }: { line: TerminalLine }) {
 
   if (line.kind === 'error') {
     return (
-      <div className="text-[#F87171] whitespace-pre-wrap break-words">{line.text}</div>
+      <div className="text-[#F14C4C] whitespace-pre-wrap break-words">{line.text}</div>
     );
   }
 
   return (
-    <div className="text-[#C9D1D9] whitespace-pre-wrap break-words tabular-nums">
+    <div className="text-[#CCCCCC] whitespace-pre-wrap break-words tabular-nums">
       {line.text}
     </div>
   );
@@ -427,28 +429,30 @@ interface XtermTerminalProps {
   onFocus: () => void;
 }
 
+// 与 Orca 默认终端主题一致：Ghostty Default Style Dark
 const XTERM_THEME = {
-  background: '#0B0D11',
-  foreground: '#E6EDF3',
-  cursor: '#38BDF8',
-  cursorAccent: '#0B0D11',
-  selectionBackground: '#1F6FEB66',
-  black: '#484F58',
-  red: '#FF7B72',
-  green: '#3FB950',
-  yellow: '#D29922',
-  blue: '#58A6FF',
-  magenta: '#BC8CFF',
-  cyan: '#39C5CF',
-  white: '#B1BAC4',
-  brightBlack: '#6E7681',
-  brightRed: '#FFA198',
-  brightGreen: '#56D364',
-  brightYellow: '#E3B341',
-  brightBlue: '#79C0FF',
-  brightMagenta: '#D2A8FF',
-  brightCyan: '#56D4DD',
-  brightWhite: '#F0F6FC',
+  background: '#282C34',
+  foreground: '#FFFFFF',
+  cursor: '#FFFFFF',
+  cursorAccent: '#282C34',
+  selectionBackground: '#5A7898',
+  selectionForeground: '#FFFFFF',
+  black: '#1D1F21',
+  red: '#CC6666',
+  green: '#B5BD68',
+  yellow: '#F0C674',
+  blue: '#81A2BE',
+  magenta: '#B294BB',
+  cyan: '#8ABEB7',
+  white: '#C5C8C6',
+  brightBlack: '#666666',
+  brightRed: '#D54E53',
+  brightGreen: '#B9CA4A',
+  brightYellow: '#E7C547',
+  brightBlue: '#7AA6DA',
+  brightMagenta: '#C397D8',
+  brightCyan: '#70C0B1',
+  brightWhite: '#EAEAEA',
 };
 
 function XtermTerminal({
@@ -463,17 +467,24 @@ function XtermTerminal({
   const fitRef = useRef<FitAddon | null>(null);
   const allowResizeRef = useRef(isFocused || soleForSession);
   allowResizeRef.current = isFocused || soleForSession;
+  // 会话 Agent 识别结果（可能在终端创建后才更新），供滚轮处理读取
+  const agentRef = useRef(session.agent);
+  agentRef.current = session.agent;
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const term = new Terminal({
-      fontFamily: "'JetBrains Mono', 'Cascadia Mono', Consolas, monospace",
-      fontSize: 13,
-      lineHeight: 1.3,
+      // 与 Orca 终端渲染参数保持一致：Cascadia Mono 14px、行高 1，避免半块字符
+      // 绘制的 TUI Logo（如 agy）因字体/行高不同而变形。
+      fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, monospace",
+      fontSize: 14,
+      lineHeight: 1,
       cursorBlink: true,
       scrollback: 5000,
+      scrollSensitivity: 1.15,
+      fastScrollSensitivity: 5,
       convertEol: false,
       theme: XTERM_THEME,
     });
@@ -603,6 +614,62 @@ function XtermTerminal({
     };
     container.addEventListener('contextmenu', handleContextMenu);
 
+    // TUI 备用屏（如 pi fullscreen）的滚轮支持：
+    // Windows ConPTY 会吞掉 TUI 输出的鼠标上报开启序列（?1000h / ?1006h 等），
+    // 导致 xterm 不知道 TUI 想要鼠标事件，滚轮在备用屏里无法滚动 TUI 自身的历史记录。
+    // 对已识别 Agent 的备用屏会话，手动将滚轮换算为 SGR 鼠标滚轮上报写回 PTY，
+    // 由 TUI 自己滚动会话上下文；普通主屏幕仍交给 xterm 原生 scrollback 处理。
+    let wheelPixelAccum = 0;
+    const handleWheel = (event: WheelEvent) => {
+      if (disposed || event.deltaY === 0) return;
+      if (term.buffer.active.type !== 'alternate') {
+        wheelPixelAccum = 0;
+        return;
+      }
+      if (!agentRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      const screen = container.querySelector('.xterm-screen');
+      if (!screen) return;
+      const rect = screen.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const cols = Math.max(1, term.cols);
+      const rows = Math.max(1, term.rows);
+      const col = Math.min(
+        cols,
+        Math.max(1, Math.floor(((event.clientX - rect.left) / rect.width) * cols) + 1),
+      );
+      const row = Math.min(
+        rows,
+        Math.max(1, Math.floor(((event.clientY - rect.top) / rect.height) * rows) + 1),
+      );
+
+      const pixelDelta =
+        event.deltaMode === 1
+          ? event.deltaY * 33
+          : event.deltaMode === 2
+            ? event.deltaY * 330
+            : event.deltaY;
+      if (wheelPixelAccum !== 0 && Math.sign(wheelPixelAccum) !== Math.sign(pixelDelta)) {
+        wheelPixelAccum = 0;
+      }
+      wheelPixelAccum += pixelDelta;
+      const ticks = Math.trunc(wheelPixelAccum / 100);
+      wheelPixelAccum -= ticks * 100;
+      if (ticks === 0) return;
+
+      const button = ticks < 0 ? 64 : 65;
+      const sequence = `\x1b[<${button};${col};${row}M`.repeat(Math.min(Math.abs(ticks), 10));
+      const writer =
+        typeof extBridge.writeScrollInput === 'function'
+          ? extBridge.writeScrollInput(session.id, sequence)
+          : bridge.writeInput(session.id, sequence);
+      void writer.catch(() => {});
+    };
+    container.addEventListener('wheel', handleWheel, { capture: true, passive: false });
+
     return () => {
       disposed = true;
       if (fitTimer !== null) window.clearTimeout(fitTimer);
@@ -610,6 +677,7 @@ function XtermTerminal({
       unsubscribeOutput();
       dataDisposable.dispose();
       container.removeEventListener('contextmenu', handleContextMenu);
+      container.removeEventListener('wheel', handleWheel, { capture: true });
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
@@ -652,7 +720,7 @@ function XtermTerminal({
       data-testid={`xterm-${session.id}`}
       onMouseDown={onFocus}
       onClick={onFocus}
-      className="nudge-xterm-container flex-1 min-h-0 min-w-0 overflow-hidden bg-[#0B0D11]"
+      className="nudge-xterm-container flex-1 min-h-0 min-w-0 overflow-hidden bg-[#282C34]"
     />
   );
 }

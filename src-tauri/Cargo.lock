@@ -1893,6 +1893,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "dashmap",
+ "dirs",
  "portable-pty",
  "regex",
  "serde",
@@ -1901,6 +1902,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "toml_edit",
  "uuid",
 ]
 
@@ -3530,6 +3532,7 @@ dependencies = [
  "indexmap 2.15.0",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

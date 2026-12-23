@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_setup;
+mod bridge;
 mod hub_server;
 mod models;
 mod pty_manager;
@@ -98,11 +100,40 @@ fn generate_random_token() -> String {
 }
 
 fn main() {
+    // 原生内嵌模式：`--nudge-mcp`（MCP Server）与 `--nudge-cli`（nudge CLI），
+    // 不初始化 Tauri/WebView，避免额外的内存与启动开销。
+    if bridge::try_run_from_args() {
+        return;
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let token = generate_random_token();
-            let cli_dir = resolve_cli_bin_dir(app);
+            // 优先使用指向当前 Nudge 可执行文件的 `nudge` / `nudge.cmd` 包装器（原生 CLI，
+            // 不再依赖 Node.js）；创建失败时才回退到随包附带的 JS 版 CLI。
+            let cli_dir = bridge::prepare_cli_bin_dir().or_else(|| resolve_cli_bin_dir(app));
+
+            // 自动为本机已安装的 Agent 注册原生 Nudge MCP Server，用户无需手动配置
+            if let Ok(bridge_exe) = std::env::current_exe() {
+                for result in agent_setup::ensure_agent_mcp_configs(&bridge_exe) {
+                    if result.changed {
+                        eprintln!(
+                            "[nudge] 已自动为 {} 配置 Nudge MCP Server（{}）",
+                            result.agent,
+                            result.path.display()
+                        );
+                    }
+                    if let Some(err) = result.error {
+                        eprintln!(
+                            "[nudge] 自动配置 {} MCP 失败 ({}): {}",
+                            result.agent,
+                            result.path.display(),
+                            err
+                        );
+                    }
+                }
+            }
 
             // 先绑定 127.0.0.1 随机空闲端口，确保所有新建 PTY 都能注入准确的 NUDGE_PORT
             let (listener, port) = tauri::async_runtime::block_on(hub_server::bind_hub_listener())

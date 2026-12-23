@@ -27,7 +27,8 @@ const PROTOCOL_VERSION = '2024-11-05';
 const TOOLS = [
   {
     name: 'list_sessions',
-    description: '列出当前 Nudge 工作台中所有在线终端会话（包含会话名称、ID 与状态）。',
+    description:
+      '列出当前 Nudge 工作台中所有在线终端会话（包含会话名称、ID 与状态）。Nudge 会话包含所有类型的 CLI Agent（Claude Code / pi / Codex / Antigravity 等）；需要与其他 Agent 会话通信时，请优先用本工具查看会话列表，而不是只识别 Claude 会话的内置工具。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -37,7 +38,7 @@ const TOOLS = [
   {
     name: 'send_message',
     description:
-      '向指定名称的在线终端会话发送消息，消息将透明注入目标终端流并触发唤醒。',
+      '向指定名称的 Nudge 在线终端会话发送消息（支持 Claude Code / pi / Codex / Antigravity 等任意 Agent 会话），消息将透明注入目标终端流并触发唤醒。',
     inputSchema: {
       type: 'object',
       properties: {

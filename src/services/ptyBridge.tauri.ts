@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { PtyBridge } from './ptyBridge';
-import type { PtyOutputChunk, PtySession, TerminalLine } from '../types/terminal';
+import type { PtyOutputChunk, PtySession, SessionAgent, TerminalLine } from '../types/terminal';
 
 /**
  * Tauri v2 Desktop PTY Bridge Adapter
@@ -36,11 +36,26 @@ export interface ExtendedTauriPtyBridge extends PtyBridge {
   hydrate(): Promise<PtySession[]>;
   /** 通知 Rust `portable-pty` 调整终端行列尺寸（内部按会话去重） */
   resizeSession(sessionId: string, cols: number, rows: number): Promise<void>;
+  /** 写入仅用于 TUI 滚轮的输入（不触发“用户输入”相关判定，如繁忙状态） */
+  writeScrollInput(sessionId: string, data: string): Promise<void>;
   /** 订阅原始 PTY 输出（含 ANSI 序列）；先回放缓冲快照再接收实时流 */
   onRawOutput(sessionId: string, callback: (data: string) => void): () => void;
 }
 
 const MAX_BUFFER_CHARS = 256 * 1024;
+/** 输出持续活跃判定：最后一次输出后超过该时长视为空闲 */
+const BUSY_IDLE_MS = 3000;
+/** 滚轮触发的 TUI 重绘在此时长内不触发“运行中”状态 */
+const SCROLL_REDRAW_GRACE_MS = 1500;
+/** 与用户输入间隔小于该值的输出视为终端回显（键盘回显/提示符），不触发“运行中” */
+const ECHO_GRACE_MS = 300;
+
+const AGENT_PATTERNS: Array<{ agent: SessionAgent; regex: RegExp }> = [
+  { agent: 'claude', regex: /Claude Code|claude\.ai\/code/i },
+  { agent: 'codex', regex: /OpenAI Codex|Codex CLI|codex-cli|openai\/codex|Codex v\d/i },
+  { agent: 'pi', regex: /Pi can explain its own features|pi-coding-agent/i },
+  { agent: 'antigravity', regex: /Antigravity|antigravity-cli|agy v\d/i },
+];
 
 interface SessionBuffer {
   chunks: string[];
@@ -66,6 +81,13 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
   private globalUnlisten: UnlistenFn[] = [];
   private initPromise: Promise<void> | null = null;
   private lineSeq = 0;
+  // 运行状态与 Agent 识别（基于 PTY 输出活动 / 特征文本）
+  private busySessions = new Set<string>();
+  private busyTimers = new Map<string, number>();
+  private lastInputAt = new Map<string, number>();
+  private lastScrollInputAt = new Map<string, number>();
+  private sessionAgents = new Map<string, SessionAgent>();
+  private agentScanTail = new Map<string, string>();
 
   constructor() {
     // 仅在检测到 Tauri 运行时上下文时自动建立全局事件订阅
@@ -136,6 +158,10 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
     const { sessionId, data } = payload;
     if (!data) return;
 
+    // 0. 运行状态推断与 Agent 识别
+    this.updateActivity(sessionId);
+    this.detectAgent(sessionId, data);
+
     // 1. 永远先写入 chunk 缓冲（即使当前没有任何窗格在显示该会话）
     const buf = this.getBuffer(sessionId);
     buf.chunks.push(data);
@@ -181,7 +207,57 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
   }
 
   listSessions(): PtySession[] {
-    return this.sessions.map((s) => ({ ...s }));
+    return this.sessions.map((s) => ({
+      ...s,
+      busy: this.busySessions.has(s.id),
+      agent: this.sessionAgents.get(s.id),
+    }));
+  }
+
+  /** 根据输出活动更新会话“运行中”状态（输入后 300ms 内的回显不计入） */
+  private updateActivity(sessionId: string): void {
+    const lastInput = this.lastInputAt.get(sessionId) ?? 0;
+    if (lastInput === 0) return; // 会话刚启动的提示符输出不视为运行中
+    const now = Date.now();
+    if (now - lastInput < ECHO_GRACE_MS) return;
+    // 滚轮操作导致的 TUI 重绘不应把空闲会话误判为执行任务；
+    // 已处于运行中的会话（持续输出）仍会正常刷新空闲计时器。
+    const lastScrollInput = this.lastScrollInputAt.get(sessionId) ?? 0;
+    if (!this.busySessions.has(sessionId) && now - lastScrollInput < SCROLL_REDRAW_GRACE_MS) {
+      return;
+    }
+
+    const wasBusy = this.busySessions.has(sessionId);
+    this.busySessions.add(sessionId);
+    const prevTimer = this.busyTimers.get(sessionId);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+    }
+    const timer = window.setTimeout(() => {
+      this.busyTimers.delete(sessionId);
+      if (this.busySessions.delete(sessionId)) {
+        this.updateSessions(this.listSessions());
+      }
+    }, BUSY_IDLE_MS);
+    this.busyTimers.set(sessionId, timer);
+    if (!wasBusy) {
+      this.updateSessions(this.listSessions());
+    }
+  }
+
+  /** 从终端输出中识别常见 Agent 标识（Claude Code / Codex / pi / Antigravity） */
+  private detectAgent(sessionId: string, rawData: string): void {
+    if (this.sessionAgents.has(sessionId)) return;
+    let tail = `${this.agentScanTail.get(sessionId) ?? ''}${stripAnsi(rawData)}`;
+    if (tail.length > 3000) tail = tail.slice(-3000);
+    this.agentScanTail.set(sessionId, tail);
+    for (const { agent, regex } of AGENT_PATTERNS) {
+      if (regex.test(tail)) {
+        this.sessionAgents.set(sessionId, agent);
+        this.updateSessions(this.listSessions());
+        return;
+      }
+    }
   }
 
   getHistory(sessionId: string): TerminalLine[] {
@@ -219,6 +295,16 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
     this.buffers.delete(sessionId);
     this.rawListeners.delete(sessionId);
     this.lastSizes.delete(sessionId);
+    this.lastInputAt.delete(sessionId);
+    this.lastScrollInputAt.delete(sessionId);
+    this.sessionAgents.delete(sessionId);
+    this.agentScanTail.delete(sessionId);
+    this.busySessions.delete(sessionId);
+    const timer = this.busyTimers.get(sessionId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.busyTimers.delete(sessionId);
+    }
     this.updateSessions(this.sessions.filter((s) => s.id !== sessionId));
   }
 
@@ -235,6 +321,12 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
   }
 
   async writeInput(sessionId: string, data: string): Promise<void> {
+    this.lastInputAt.set(sessionId, Date.now());
+    await invoke<void>('pty_write', { sessionId, data });
+  }
+
+  async writeScrollInput(sessionId: string, data: string): Promise<void> {
+    this.lastScrollInputAt.set(sessionId, Date.now());
     await invoke<void>('pty_write', { sessionId, data });
   }
 
@@ -319,6 +411,11 @@ export class TauriPtyBridge implements ExtendedTauriPtyBridge {
   }
 
   dispose(): void {
+    for (const timer of this.busyTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.busyTimers.clear();
+    this.busySessions.clear();
     for (const fn of this.globalUnlisten) {
       try {
         fn();

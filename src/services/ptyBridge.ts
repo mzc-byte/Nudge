@@ -41,11 +41,20 @@ export type ParsedNudgeCommand =
 export function parseTerminalCommand(rawInput: string): ParsedNudgeCommand {
   const trimmed = rawInput.trim();
 
-  // 1. Intercept `/rename <新名称>`
-  if (trimmed === '/rename' || trimmed.startsWith('/rename ')) {
-    const newName = trimmed.slice('/rename'.length).trim();
+  // 1. Intercept `/rename <新名称>` (Claude Code / Codex) and `/name <新名称>` (pi)
+  if (
+    trimmed === '/rename' ||
+    trimmed.startsWith('/rename ') ||
+    trimmed === '/name' ||
+    trimmed.startsWith('/name ')
+  ) {
+    const isNameCmd = trimmed === '/name' || trimmed.startsWith('/name ');
+    const newName = trimmed.slice(isNameCmd ? '/name'.length : '/rename'.length).trim();
     if (!newName) {
-      return { type: 'nudge-error', error: '用法: /rename <新名称>  例如: /rename 前端' };
+      return {
+        type: 'nudge-error',
+        error: `用法: ${isNameCmd ? '/name' : '/rename'} <新名称>  例如: ${isNameCmd ? '/name' : '/rename'} 前端`,
+      };
     }
     return { type: 'rename', newName };
   }

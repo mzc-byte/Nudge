@@ -7,7 +7,6 @@ import type {
   DropZone,
   LayoutNode,
   PtySession,
-  SplitDirection,
 } from './types/terminal';
 import {
   closePane,
@@ -167,10 +166,19 @@ export default function App() {
     await ptyBridge.renameSession(sessionId, newName);
   }, []);
 
-  const handleSelectPaneSession = useCallback((paneId: string, sessionId: string) => {
-    setLayout((prev) => updatePaneSession(prev, paneId, sessionId));
-    setFocusedPaneId(paneId);
-  }, []);
+  const handleSelectPaneSession = useCallback(
+    (paneId: string, sessionId: string) => {
+      // 同一会话不能同时出现在两个窗格：已在其它窗格显示则直接聚焦该窗格
+      const existingPane = findPaneBySessionId(layout, sessionId);
+      if (existingPane && existingPane.id !== paneId) {
+        setFocusedPaneId(existingPane.id);
+        return;
+      }
+      setLayout((prev) => updatePaneSession(prev, paneId, sessionId));
+      setFocusedPaneId(paneId);
+    },
+    [layout],
+  );
 
   const handleCreateAndBindSession = useCallback(async (paneId: string) => {
     try {
@@ -183,33 +191,52 @@ export default function App() {
     }
   }, []);
 
-  const handleSplitPane = useCallback(
-    async (paneId: string, direction: SplitDirection) => {
-      // Reuse an existing unbound session if available, otherwise spawn a fresh session
-      const currentPanes = getAllPanes(layout);
-      const visibleIds = new Set(
-        currentPanes.map((p) => p.sessionId).filter((id): id is string => Boolean(id)),
-      );
-      const unboundSession = sessions.find((s) => !visibleIds.has(s.id));
-      const targetSession = unboundSession ?? (await ptyBridge.createSession());
-
-      const { tree, newPaneId } = splitPane(layout, paneId, direction, targetSession.id);
-      setLayout(tree);
-      if (newPaneId) {
-        setFocusedPaneId(newPaneId);
+  const handleNewPowerShellPane = useCallback(
+    async (paneId: string) => {
+      try {
+        const created = await ptyBridge.createSession();
+        const currentPane = findPaneById(layout, paneId);
+        if (!currentPane) return;
+        if (!currentPane.sessionId) {
+          setLayout((prev) => updatePaneSession(prev, paneId, created.id));
+          setFocusedPaneId(paneId);
+        } else {
+          // 在目标窗格右侧新增一个 PowerShell 窗格（与 Orca 的“+”新建终端一致）
+          const { tree, newPaneId } = splitPane(layout, paneId, 'horizontal', created.id);
+          setLayout(tree);
+          if (newPaneId) {
+            setFocusedPaneId(newPaneId);
+          }
+        }
+        setActionError(null);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err));
       }
     },
-    [layout, sessions],
+    [layout],
   );
 
   const handleClosePane = useCallback(
-    (paneId: string) => {
+    async (paneId: string) => {
+      const pane = findPaneById(layout, paneId);
+      const boundSessionId = pane?.sessionId ?? null;
       const nextTree = closePane(layout, paneId);
       setLayout(nextTree);
       if (focusedPaneId === paneId) {
         const nextPanes = getAllPanes(nextTree);
         if (nextPanes[0]) {
           setFocusedPaneId(nextPanes[0].id);
+        }
+      }
+      // 关闭窗格时同时结束它绑定的会话（从左侧在线会话列表中移除并杀掉 PTY）
+      if (boundSessionId) {
+        const stillUsed = getAllPanes(nextTree).some((p) => p.sessionId === boundSessionId);
+        if (!stillUsed) {
+          try {
+            await ptyBridge.closeSession(boundSessionId);
+          } catch (err) {
+            setActionError(err instanceof Error ? err.message : String(err));
+          }
         }
       }
     },
@@ -227,6 +254,12 @@ export default function App() {
         setLayout((prev) => movePane(prev, payload.paneId, targetPaneId, zone));
         setFocusedPaneId(zone === 'center' ? targetPaneId : payload.paneId);
       } else {
+        // 已在某个窗格显示的会话不允许再拖入新窗格，直接聚焦已有窗格
+        const existingPane = findPaneBySessionId(layout, payload.sessionId);
+        if (existingPane) {
+          setFocusedPaneId(existingPane.id);
+          return;
+        }
         setLayout((prev) => {
           const { tree, focusPaneId } = dropSessionOnPane(
             prev,
@@ -239,7 +272,7 @@ export default function App() {
         });
       }
     },
-    [activeDrag],
+    [activeDrag, layout],
   );
 
   const handleDragEnd = useCallback(() => {
@@ -248,18 +281,18 @@ export default function App() {
 
   if (isTauriRuntime && bootState !== 'ready') {
     return (
-      <div className="h-screen w-screen bg-[#0B0D11] text-[#E6EDF3] flex flex-col items-center justify-center gap-4 p-6">
+      <div className="h-screen w-screen bg-[#1E1E1E] text-[#D4D4D4] flex flex-col items-center justify-center gap-4 p-6">
         {bootState === 'loading' ? (
-          <p className="text-sm text-[#8B949E]">正在连接本地 Nudge 后端…</p>
+          <p className="text-sm text-[#A0A0A0]">正在连接本地 Nudge 后端…</p>
         ) : (
           <>
-            <p className="text-sm text-[#F87171] max-w-lg text-center break-words">
+            <p className="text-sm text-[#F14C4C] max-w-lg text-center break-words">
               初始化失败：{bootError ?? '未知错误'}
             </p>
             <button
               type="button"
               onClick={() => void initializeApp()}
-              className="h-8 px-4 rounded-md bg-[#161B23] hover:bg-[#1D2430] border border-[#262E3B] hover:border-[#38BDF8]/50 text-xs font-medium text-[#E6EDF3] transition-colors cursor-pointer"
+              className="h-8 px-4 rounded-md bg-[#333333] hover:bg-[#3E3E3E] border border-[#3C3C3C] hover:border-[#3794FF]/50 text-xs font-medium text-[#D4D4D4] transition-colors cursor-pointer"
             >
               重试
             </button>
@@ -270,7 +303,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#0B0D11] text-[#E6EDF3] flex">
+    <div className="h-screen w-screen overflow-hidden bg-[#1E1E1E] text-[#D4D4D4] flex">
       <Sidebar
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -285,7 +318,7 @@ export default function App() {
         onDragEnd={handleDragEnd}
       />
 
-      <main className="flex-1 min-w-0 h-full overflow-hidden bg-[#0B0D11]">
+      <main className="flex-1 min-w-0 h-full overflow-hidden bg-[#1E1E1E]">
         <SplitLayoutRenderer
           node={layout}
           sessionsById={sessionsById}
@@ -298,8 +331,9 @@ export default function App() {
           activeDrag={activeDrag}
           onFocusPane={setFocusedPaneId}
           onSelectPaneSession={handleSelectPaneSession}
+          onRenameSession={handleRenameSession}
           onCreateAndBindSession={handleCreateAndBindSession}
-          onSplitPane={handleSplitPane}
+          onNewPowerShellPane={handleNewPowerShellPane}
           onClosePane={handleClosePane}
           onDragStart={setActiveDrag}
           onDragEnd={handleDragEnd}
@@ -310,14 +344,14 @@ export default function App() {
       {actionError && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-50 max-w-md rounded-md border border-[#F87171]/40 bg-[#1F1417] px-3 py-2 text-xs text-[#FCA5A5] shadow-lg flex items-start gap-2"
+          className="fixed bottom-4 right-4 z-50 max-w-md rounded-md border border-[#F14C4C]/40 bg-[#2D1B1B] px-3 py-2 text-xs text-[#F48771] shadow-lg flex items-start gap-2"
         >
           <span className="break-words">操作失败：{actionError}</span>
           <button
             type="button"
             onClick={() => setActionError(null)}
             aria-label="关闭错误提示"
-            className="shrink-0 text-[#FCA5A5]/80 hover:text-white cursor-pointer"
+            className="shrink-0 text-[#F48771]/80 hover:text-white cursor-pointer"
           >
             ✕
           </button>
